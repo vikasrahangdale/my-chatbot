@@ -7,10 +7,11 @@ const conversationSchema = new mongoose.Schema({
     ref: 'User', 
     required: true 
   },
+
   title: { 
     type: String, 
-    default: 'New Conversation' 
   },
+  
   messages: [{
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Message'

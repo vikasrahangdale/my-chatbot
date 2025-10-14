@@ -4,7 +4,6 @@ require('dotenv').config();
 class GeminiService {
   constructor() {
     this.genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    console.log("Gemini API Key:", process.env.GEMINI_API_KEY ? "Loaded ✅" : "Missing ❌");
 
     this.model = this.genAI.getGenerativeModel({
       model: "gemini-2.5-flash", 

@@ -19,7 +19,10 @@ router.get('/conversations', chatController.getConversations);
 router.get('/conversations/:conversationId/messages', chatController.getConversationMessages);
 router.delete('/conversations/:conversationId', chatController.deleteConversation);
 router.delete('/conversations/:conversationId/clear', chatController.clearConversation);
+router.put('/:conversationId/title', auth, chatController.updateConversationTitle);
+
 
 router.post('/chat', chatLimiter, chatController.sendMessage);
+
 
 module.exports = router;

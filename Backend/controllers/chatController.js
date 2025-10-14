@@ -5,12 +5,10 @@ const geminiService = require('../utils/gemini');
 const { generateToken } = require('../middleware/auth');
 
 class ChatController {
-  // User registration
   async register(req, res) {
     try {
       const { username, email, password } = req.body;
 
-      // Check if user exists
       const existingUser = await User.findOne({
         $or: [{ email }, { username }]
       });
@@ -22,7 +20,6 @@ class ChatController {
         });
       }
 
-      // Create user
       const user = new User({
         username,
         email,
@@ -31,7 +28,6 @@ class ChatController {
 
       await user.save();
 
-      // Generate token
       const token = generateToken(user._id);
 
       res.status(201).json({
@@ -54,12 +50,10 @@ class ChatController {
     }
   }
 
-  // User login
   async login(req, res) {
     try {
       const { email, password } = req.body;
 
-      // Find user
       const user = await User.findOne({ email });
       if (!user) {
         return res.status(400).json({
@@ -68,7 +62,6 @@ class ChatController {
         });
       }
 
-      // Check password
       const isMatch = await user.comparePassword(password);
       if (!isMatch) {
         return res.status(400).json({
@@ -77,14 +70,13 @@ class ChatController {
         });
       }
 
-      // Generate token
       const token = generateToken(user._id);
 
-   res.status(200).json({
-    success: true,
-    token,
-    user: { id: user._id, email: user.email,username: user.username, },
-  })
+      res.status(200).json({
+        success: true,
+        token,
+        user: { id: user._id, email: user.email, username: user.username },
+      });
     } catch (error) {
       res.status(500).json({
         success: false,
@@ -93,10 +85,12 @@ class ChatController {
     }
   }
 
-  // Create new conversation
   async createConversation(req, res) {
     try {
-      const { title = 'New Conversation' } = req.body;
+      const { initialMessage } = req.body;
+      const title = initialMessage?.trim()?.slice(0, 50) || "New Conversation";
+
+      console.log("🆕 Creating conversation with title:", title);
 
       const conversation = new Conversation({
         userId: req.user._id,
@@ -105,21 +99,69 @@ class ChatController {
 
       await conversation.save();
 
-      // Add conversation to user's chat history
-      await User.findByIdAndUpdate(
-        req.user._id,
-        { $push: { chatHistory: conversation._id } }
-      );
+      let messages = [];
+      if (initialMessage) {
+        const message = await Message.create({
+          conversationId: conversation._id,
+          role: "user",
+          content: initialMessage,
+          createdAt: new Date()
+        });
+
+        conversation.messages.push(message._id);
+        await conversation.save();
+
+        messages.push(message);
+      }
+
+      await User.findByIdAndUpdate(req.user._id, {
+        $push: { chatHistory: conversation._id }
+      });
 
       res.status(201).json({
         success: true,
         data: {
           conversation: {
-            id: conversation._id,
-            title: conversation.title,
-            createdAt: conversation.createdAt
+            _id: conversation._id,
+            title: conversation.title, // ✅ Title return karo
+            createdAt: conversation.createdAt,
+            messages
           }
         }
+      });
+    } catch (error) {
+      res.status(500).json({ success: false, error: error.message });
+    }
+  }
+
+  async getConversations(req, res) {
+    try {
+      const conversations = await Conversation.find({
+        userId: req.user._id,
+        isActive: true
+      })
+      .select('title messages createdAt updatedAt') // ✅ Title explicitly select karo
+      .populate({
+        path: 'messages',
+        select: 'content',
+        options: { sort: { createdAt: 1 }, limit: 1 }
+      })
+      .sort({ updatedAt: -1 });
+
+      const formatted = conversations.map(conv => ({
+        _id: conv._id,
+        // ✅ CRITICAL: Always use saved title from database
+        title: conv.title || "New Conversation",
+        messageCount: conv.messages?.length || 0,
+        createdAt: conv.createdAt,
+        updatedAt: conv.updatedAt,
+      }));
+
+      console.log("📊 Sending conversations to frontend:", formatted);
+
+      res.json({
+        success: true,
+        data: { conversations: formatted }
       });
     } catch (error) {
       res.status(500).json({
@@ -129,9 +171,7 @@ class ChatController {
     }
   }
 
-  // Send message to chatbot
   async sendMessage(req, res) {
-    console.log("api is running 134")
     try {
       const { conversationId, message } = req.body;
 
@@ -142,7 +182,6 @@ class ChatController {
         });
       }
 
-      // Find conversation and verify ownership
       const conversation = await Conversation.findOne({
         _id: conversationId,
         userId: req.user._id
@@ -155,12 +194,18 @@ class ChatController {
         });
       }
 
-      // Get conversation history for context
+      // ✅ AUTO UPDATE TITLE if it's still default
+      if (conversation.title === "New Conversation" || !conversation.title) {
+        const newTitle = message.trim().slice(0, 50);
+        conversation.title = newTitle;
+        await conversation.save();
+        console.log("🔄 Auto-updated conversation title to:", newTitle);
+      }
+
       const previousMessages = await Message.find({
         conversationId: conversation._id
-      }).sort({ createdAt: 1 }).limit(20); // Limit history to last 20 messages
+      }).sort({ createdAt: 1 }).limit(20);
 
-      // Save user message
       const userMessage = new Message({
         conversationId: conversation._id,
         content: message,
@@ -168,17 +213,14 @@ class ChatController {
       });
       await userMessage.save();
 
-      // Add message to conversation
       conversation.messages.push(userMessage._id);
       await conversation.save();
 
-      // Format history for Gemini
       const history = previousMessages.map(msg => ({
         role: msg.role,
         content: msg.content
       }));
 
-      // Get response from Gemini
       const geminiResponse = await geminiService.sendMessage(
         conversationId,
         message,
@@ -192,7 +234,6 @@ class ChatController {
         });
       }
 
-      // Save assistant response
       const assistantMessage = new Message({
         conversationId: conversation._id,
         content: geminiResponse.message,
@@ -201,7 +242,6 @@ class ChatController {
       });
       await assistantMessage.save();
 
-      // Add assistant message to conversation
       conversation.messages.push(assistantMessage._id);
       await conversation.save();
 
@@ -232,31 +272,6 @@ class ChatController {
     }
   }
 
-  // Get user conversations
-  async getConversations(req, res) {
-    try {
-      const conversations = await Conversation.find({
-        userId: req.user._id,
-        isActive: true
-      })
-      .select('title messageCount createdAt updatedAt')
-      .sort({ updatedAt: -1 });
-
-      res.json({
-        success: true,
-        data: {
-          conversations
-        }
-      });
-    } catch (error) {
-      res.status(500).json({
-        success: false,
-        error: error.message
-      });
-    }
-  }
-
-  // Get conversation messages
   async getConversationMessages(req, res) {
     try {
       const { conversationId } = req.params;
@@ -284,7 +299,7 @@ class ChatController {
         data: {
           conversation: {
             id: conversation._id,
-            title: conversation.title
+            title: conversation.title // ✅ Title return karo
           },
           messages
         }
@@ -297,7 +312,57 @@ class ChatController {
     }
   }
 
-  // Delete conversation
+  // ✅ NEW: Update conversation title
+  async updateConversationTitle(req, res) {
+    try {
+      const { conversationId } = req.params;
+      const { title } = req.body;
+
+      if (!title || title.trim().length === 0) {
+        return res.status(400).json({
+          success: false,
+          error: 'Title cannot be empty'
+        });
+      }
+
+      const conversation = await Conversation.findOneAndUpdate(
+        {
+          _id: conversationId,
+          userId: req.user._id
+        },
+        { 
+          title: title.trim().slice(0, 50) // Limit title length
+        },
+        { new: true }
+      );
+
+      if (!conversation) {
+        return res.status(404).json({
+          success: false,
+          error: 'Conversation not found'
+        });
+      }
+
+      console.log("✅ Title updated in MongoDB:", conversation.title);
+
+      res.json({
+        success: true,
+        data: {
+          conversation: {
+            _id: conversation._id,
+            title: conversation.title,
+            updatedAt: conversation.updatedAt
+          }
+        }
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        error: error.message
+      });
+    }
+  }
+
   async deleteConversation(req, res) {
     try {
       const { conversationId } = req.params;
@@ -318,7 +383,6 @@ class ChatController {
         });
       }
 
-      // Clear Gemini session for this conversation
       geminiService.clearSession(conversationId);
 
       res.json({
@@ -333,7 +397,6 @@ class ChatController {
     }
   }
 
-  // Clear conversation (delete all messages)
   async clearConversation(req, res) {
     try {
       const { conversationId } = req.params;
@@ -350,14 +413,11 @@ class ChatController {
         });
       }
 
-      // Delete all messages in this conversation
       await Message.deleteMany({ conversationId: conversation._id });
 
-      // Clear messages array in conversation
       conversation.messages = [];
       await conversation.save();
 
-      // Clear Gemini session
       geminiService.clearSession(conversationId);
 
       res.json({

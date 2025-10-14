@@ -4,7 +4,6 @@ const User = require("../models/User");
 const auth = async (req, res, next) => {
   try {
     const authHeader = req.header("Authorization");
-    // console.log("Authorization header:", authHeader);
 
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return res.status(401).json({
@@ -27,9 +26,7 @@ const auth = async (req, res, next) => {
     let decoded;
     try {
       decoded = jwt.verify(token, process.env.JWT_SECRET);
-      console.log("Decoded token:", decoded);
     } catch (verifyError) {
-      console.log("JWT verify error:", verifyError.message);
       return res.status(401).json({
         success: false,
         error: "Token verification failed or expired",
